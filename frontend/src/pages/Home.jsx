@@ -166,7 +166,7 @@ const Home = () => {
                 Practice & Respond
               </h3>
               <p className="text-gray-600">
-                Answer questions through text, voice, or video. Our AI analyzes 
+                Answer questions with thoughtful written responses. Our AI analyzes 
                 your responses in real-time for immediate feedback.
               </p>
             </div>

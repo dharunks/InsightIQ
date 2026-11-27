@@ -1,7 +1,4 @@
 const Sentiment = require('sentiment');
-const simpleMediaAnalyzer = require('./simpleMediaAnalysis');
-const path = require('path');
-const fs = require('fs').promises;
 
 // Advanced sentiment analysis with multiple metrics
 class SentimentAnalyzer {
@@ -328,261 +325,8 @@ class SentimentAnalyzer {
     };
   }
 
-  // Analyze multimedia response (text + audio/video)
-  async analyzeMultimediaResponse(textResponse, mediaFile = null, mediaType = null) {
-    try {
-      // Start with text analysis
-      const textAnalysis = this.analyzeText(textResponse);
-      
-      // If no media file or type provided, return text-only analysis
-      if (!mediaFile || !mediaType) {
-        console.log('No media file or type provided, using text-only analysis');
-        return {
-          ...textAnalysis,
-          mediaAnalysis: null,
-          overallScore: this.calculateOverallScore(textAnalysis)
-        };
-      }
-
-      // Validate media file path
-      try {
-        const fs = require('fs').promises;
-        await fs.access(mediaFile);
-        console.log(`Media file validated: ${mediaFile}`);
-      } catch (accessError) {
-        console.error(`Media file not accessible: ${mediaFile}`, accessError.message);
-        return {
-          ...textAnalysis,
-          mediaAnalysis: {
-            type: mediaType,
-            duration: 0,
-            quality: 5,
-            error: `Media file not accessible: ${accessError.message}`
-          },
-          overallScore: this.calculateOverallScore(textAnalysis)
-        };
-      }
-
-      let mediaAnalysis = null;
-      
-      try {
-        // Analyze media based on type
-        if (mediaType === 'video') {
-          console.log(`Analyzing video file: ${mediaFile}`);
-          mediaAnalysis = await simpleMediaAnalyzer.analyzeVideo(mediaFile);
-        } else if (mediaType === 'audio') {
-          console.log(`Analyzing audio file: ${mediaFile}`);
-          mediaAnalysis = await simpleMediaAnalyzer.analyzeAudio(mediaFile);
-        } else {
-          console.warn(`Unsupported media type: ${mediaType}`);
-          throw new Error(`Unsupported media type: ${mediaType}`);
-        }
-      } catch (mediaAnalysisError) {
-        console.warn('Media analysis failed, using text-only analysis:', mediaAnalysisError.message);
-        // Return text analysis with minimal media info
-        return {
-          ...textAnalysis,
-          mediaAnalysis: {
-            type: mediaType,
-            duration: 0,
-            quality: 5,
-            error: `Media analysis failed: ${mediaAnalysisError.message}`
-          },
-          overallScore: this.calculateOverallScore(textAnalysis)
-        };
-      }
-
-      // Combine text and media analysis
-      const combinedAnalysis = this.combineAnalyses(textAnalysis, mediaAnalysis, mediaType);
-      
-      return {
-        ...combinedAnalysis,
-        mediaAnalysis,
-        overallScore: this.calculateOverallScore(combinedAnalysis, mediaAnalysis)
-      };
-    } catch (error) {
-      console.error('Error in multimedia analysis:', error);
-      // Fallback to text-only analysis
-      const textAnalysis = this.analyzeText(textResponse);
-      return {
-        ...textAnalysis,
-        mediaAnalysis: null,
-        error: `Multimedia analysis failed: ${error.message}`,
-        overallScore: this.calculateOverallScore(textAnalysis)
-      };
-    }
-  }
-
-  // Combine text and media analyses
-  combineAnalyses(textAnalysis, mediaAnalysis, mediaType) {
-    if (!mediaAnalysis) return textAnalysis;
-
-    const combined = { ...textAnalysis };
-
-    // Check if media analysis indicates empty or invalid audio
-    if (mediaAnalysis.overall && mediaAnalysis.overall.quality === 0) {
-      // Return zero scores for empty audio
-      combined.communication.clarity = 0;
-      combined.confidence.score = 0;
-      combined.communication.fluency = 0;
-      combined.communication.wordCount = 0;
-      combined.suggestedImprovements = ['Please provide a valid audio recording with speech content'];
-      return combined;
-    }
-
-    // Fix word count for audio/video responses - use transcribed text if available
-    if (mediaAnalysis.transcription && mediaAnalysis.transcription.transcript) {
-      const transcribedText = mediaAnalysis.transcription.transcript.trim();
-      const transcribedWordCount = transcribedText.split(/\s+/).filter(word => word.length > 0).length;
-      
-      // Update word count with the actual transcribed words
-      combined.communication.wordCount = transcribedWordCount;
-      
-      // If text response is empty or minimal, use transcribed text for analysis
-      if (!textAnalysis.communication.wordCount || textAnalysis.communication.wordCount < 5) {
-        const transcriptAnalysis = this.analyzeText(transcribedText);
-        combined.communication.clarity = transcriptAnalysis.communication.clarity;
-        combined.communication.fluency = transcriptAnalysis.communication.fluency;
-        combined.communication.fillerWords = transcriptAnalysis.communication.fillerWords;
-        combined.confidence.score = transcriptAnalysis.confidence.score;
-        combined.keywords = transcriptAnalysis.keywords;
-        combined.suggestedImprovements = transcriptAnalysis.suggestedImprovements;
-      }
-    }
-
-    // Enhance communication scores with media data
-    if (mediaType === 'video' && mediaAnalysis.nonVerbal) {
-      // Factor in non-verbal communication
-      combined.communication.clarity = this.weightedAverage(
-        combined.communication.clarity, 0.6,
-        mediaAnalysis.nonVerbal.overallPresence, 0.4
-      );
-      
-      // Add video-specific metrics
-      combined.nonVerbal = {
-        eyeContact: mediaAnalysis.nonVerbal.eyeContact,
-        posture: mediaAnalysis.nonVerbal.posture,
-        overallPresence: mediaAnalysis.nonVerbal.overallPresence,
-        videoQuality: mediaAnalysis.nonVerbal.videoQuality
-      };
-    }
-
-    if (mediaAnalysis.speech || mediaAnalysis.audio) {
-      const speechData = mediaAnalysis.speech || mediaAnalysis.audio;
-      
-      // Update pace based on actual audio analysis
-      if (speechData.pace) {
-        combined.communication.pace = speechData.pace;
-      }
-      
-      // Adjust clarity based on audio quality
-      if (speechData.clarityScore) {
-        combined.communication.clarity = this.weightedAverage(
-          combined.communication.clarity, 0.7,
-          speechData.clarityScore, 0.3
-        );
-      }
-
-      // Add speaking rate
-      if (speechData.estimatedWPM) {
-        combined.communication.wordsPerMinute = speechData.estimatedWPM;
-      }
-    }
-
-    // Update confidence score based on media analysis
-    if (mediaType === 'video' && mediaAnalysis.nonVerbal) {
-      combined.confidence.score = this.weightedAverage(
-        combined.confidence.score, 0.6,
-        mediaAnalysis.nonVerbal.overallPresence, 0.4
-      );
-      
-      // Add video-specific improvements
-      const videoImprovements = this.getVideoImprovements(mediaAnalysis.nonVerbal);
-      combined.suggestedImprovements = [
-        ...combined.suggestedImprovements,
-        ...videoImprovements
-      ];
-    }
-
-    // Add media duration
-    if (mediaAnalysis.overall && mediaAnalysis.overall.duration) {
-      combined.mediaDuration = mediaAnalysis.overall.duration;
-    }
-
-    return combined;
-  }
-
-  // Calculate weighted average
-  weightedAverage(value1, weight1, value2, weight2) {
-    return parseFloat(((value1 * weight1) + (value2 * weight2)).toFixed(1));
-  }
-
-  // Get video-specific improvement suggestions
-  getVideoImprovements(nonVerbalData) {
-    const improvements = [];
-    
-    if (nonVerbalData.eyeContact && nonVerbalData.eyeContact.score < 7) {
-      improvements.push('Maintain better eye contact by looking directly at the camera');
-    }
-    
-    if (nonVerbalData.posture && nonVerbalData.posture.score < 7) {
-      improvements.push('Improve posture by sitting up straight and keeping shoulders back');
-    }
-    
-    if (nonVerbalData.videoQuality < 6) {
-      improvements.push('Consider improving lighting and camera quality for better video presentation');
-    }
-    
-    return improvements;
-  }
-
-  // Calculate overall multimedia score based on performance
-  calculateOverallScore(analysis, mediaAnalysis = null) {
-    // Performance-based text score with higher weight on confidence and clarity
-    const textScore = (
-      analysis.confidence.score * 0.4 +
-      analysis.communication.clarity * 0.4 +
-      analysis.communication.fluency * 0.2
-    );
-
-    if (!mediaAnalysis) {
-      // Add slight randomness to avoid identical scores (±0.3)
-      const randomFactor = (Math.random() - 0.5) * 0.6;
-      return parseFloat((textScore + randomFactor).toFixed(1));
-    }
-
-    let mediaScore = 0;
-    let mediaWeight = 0;
-
-    // Include non-verbal performance metrics with higher weight
-    if (mediaAnalysis.nonVerbal) {
-      // Prioritize presence and posture as key performance indicators
-      const presenceScore = mediaAnalysis.nonVerbal.overallPresence || 0;
-      const postureScore = mediaAnalysis.nonVerbal.posture?.score || 0;
-      const eyeContactScore = mediaAnalysis.nonVerbal.eyeContact?.score || 0;
-      
-      // Weight presence more heavily as it's a critical performance factor
-      mediaScore += (presenceScore * 0.5) + (postureScore * 0.25) + (eyeContactScore * 0.25);
-      mediaWeight += 1;
-    }
-
-    // Include speech performance metrics
-    if (mediaAnalysis.speech && mediaAnalysis.speech.clarityScore) {
-      mediaScore += mediaAnalysis.speech.clarityScore;
-      mediaWeight += 1;
-    }
-
-    if (mediaWeight > 0) {
-      mediaScore /= mediaWeight;
-      // Adjust weights to emphasize performance (70% text, 30% media)
-      return parseFloat(this.weightedAverage(textScore, 0.7, mediaScore, 0.3).toFixed(1));
-    }
-
-    return parseFloat(textScore.toFixed(1));
-  }
-
   // Generate comprehensive feedback based on performance metrics
-  generateComprehensiveFeedback(analysis, mediaAnalysis = null) {
+  generateComprehensiveFeedback(analysis) {
     const feedback = {
       strengths: [...(analysis.strengths || [])],
       improvements: [...(analysis.suggestedImprovements || [])],
@@ -600,74 +344,32 @@ class SentimentAnalyzer {
     };
 
     // Calculate content quality based on confidence and clarity
-    feedback.performanceMetrics.contentQuality = 
-      ((analysis.confidence?.score || 0) * 0.6) + 
+    feedback.performanceMetrics.contentQuality =
+      ((analysis.confidence?.score || 0) * 0.6) +
       ((analysis.communication?.clarity || 0) * 0.4);
-    
-    // Calculate delivery effectiveness
-    let deliveryScore = analysis.communication?.fluency || 0;
-    
-    // Add media-specific feedback and performance metrics
-    if (mediaAnalysis) {
-      if (mediaAnalysis.nonVerbal) {
-        feedback.scores.presence = mediaAnalysis.nonVerbal.overallPresence || 0;
-        feedback.scores.eyeContact = mediaAnalysis.nonVerbal.eyeContact?.score || 0;
-        feedback.scores.posture = mediaAnalysis.nonVerbal.posture?.score || 0;
-        
-        // Add performance-based strengths
-        if ((mediaAnalysis.nonVerbal.eyeContact?.score || 0) >= 8) {
-          feedback.strengths.push('Excellent eye contact demonstrates confidence and engagement');
-        }
-        if ((mediaAnalysis.nonVerbal.posture?.score || 0) >= 8) {
-          feedback.strengths.push('Professional posture enhances your credibility');
-        }
-        
-        // Factor non-verbal cues into delivery effectiveness
-        deliveryScore = (
-          (deliveryScore * 0.4) + 
-          (mediaAnalysis.nonVerbal.overallPresence * 0.3) + 
-          (mediaAnalysis.nonVerbal.eyeContact?.score || 0) * 0.15 + 
-          (mediaAnalysis.nonVerbal.posture?.score || 0) * 0.15
-        );
-      }
 
-      if (mediaAnalysis.speech) {
-        feedback.scores.speechClarity = mediaAnalysis.speech.clarityScore || 0;
-        feedback.scores.speakingPace = mediaAnalysis.speech.estimatedWPM || 0;
-        
-        // Add performance-based strengths for speech
-        if (mediaAnalysis.speech.pace === 'normal') {
-          feedback.strengths.push('Well-paced delivery enhances audience comprehension');
-        }
-        
-        // Factor speech metrics into delivery effectiveness
-        if (mediaAnalysis.speech.clarityScore) {
-          deliveryScore = (deliveryScore * 0.7) + (mediaAnalysis.speech.clarityScore * 0.3);
-        }
-      }
-    }
-    
+    // Calculate delivery effectiveness
+    const deliveryScore = analysis.communication?.fluency || 0;
     feedback.performanceMetrics.deliveryEffectiveness = parseFloat(deliveryScore.toFixed(1));
-    
+
     // Calculate overall impression (weighted combination of content and delivery)
     feedback.performanceMetrics.overallImpression = parseFloat(
-      ((feedback.performanceMetrics.contentQuality * 0.6) + 
+      ((feedback.performanceMetrics.contentQuality * 0.6) +
        (feedback.performanceMetrics.deliveryEffectiveness * 0.4)).toFixed(1)
     );
 
-    // Generate performance-based summary
     const overallScore = feedback.performanceMetrics.overallImpression;
-    
+
     if (overallScore >= 8.5) {
-      feedback.summary = 'Outstanding performance with exceptional communication skills and professional presence. Your content was well-structured and delivery was highly effective.';
+      feedback.summary = 'Outstanding performance with exceptional communication skills. Your responses were well-structured and highly effective.';
     } else if (overallScore >= 7.5) {
-      feedback.summary = 'Strong performance with effective communication skills. Your content was clear and your delivery was engaging, with only minor areas for improvement.';
+      feedback.summary = 'Strong performance with effective communication skills. Your content was clear and engaging, with only minor areas for improvement.';
     } else if (overallScore >= 6.5) {
       feedback.summary = 'Good performance with solid communication fundamentals. With focused practice on specific areas, you can further enhance your effectiveness.';
     } else if (overallScore >= 5.5) {
-      feedback.summary = 'Satisfactory performance with several areas for development. Focus on improving both content structure and delivery techniques.';
+      feedback.summary = 'Satisfactory performance with several areas for development. Focus on improving content structure and clarity.';
     } else {
-      feedback.summary = 'Your performance shows potential but needs significant improvement in content organization and delivery techniques. Focused practice will help you develop these skills.';
+      feedback.summary = 'Your performance shows potential but needs improvement in content organization and clarity. Focused practice will help you develop these skills.';
     }
 
     return feedback;

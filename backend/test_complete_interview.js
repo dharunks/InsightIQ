@@ -43,9 +43,7 @@ async function testCompleteInterview() {
       interview.questions = interview.questions.map((q, index) => ({
         ...q,
         response: {
-          text: `This is a sample response for question ${index + 1}`,
-          audioUrl: null,
-          videoUrl: null
+          text: `This is a sample response for question ${index + 1}`
         },
         analysis: {
           confidence: { score: 8.5 },

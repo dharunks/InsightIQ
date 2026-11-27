@@ -55,19 +55,13 @@ async function testInterviewCompletion() {
     console.log('\n5. Submitting response to first question...');
     const questionId = interview.questions[0].id;
     
-    const formData = new FormData();
-    formData.append('text', 'This is a test response to the first question.');
-    formData.append('duration', '30');
-    
     const responseSubmit = await axios.put(
       `${API_BASE}/interviews/${interviewId}/questions/${questionId}/response`,
-      formData,
       {
-        headers: {
-          'Authorization': `Bearer ${token}`,
-          // Don't set Content-Type for FormData
-        },
-      }
+        text: 'This is a test response to the first question.',
+        duration: 30
+      },
+      config
     );
     console.log('✅ First response submitted');
     
@@ -75,18 +69,13 @@ async function testInterviewCompletion() {
     console.log('\n6. Submitting response to second question...');
     const secondQuestionId = interview.questions[1].id;
     
-    const formData2 = new FormData();
-    formData2.append('text', 'This is a test response to the second question.');
-    formData2.append('duration', '45');
-    
     const responseSubmit2 = await axios.put(
       `${API_BASE}/interviews/${interviewId}/questions/${secondQuestionId}/response`,
-      formData2,
       {
-        headers: {
-          'Authorization': `Bearer ${token}`,
-        },
-      }
+        text: 'This is a test response to the second question.',
+        duration: 45
+      },
+      config
     );
     console.log('✅ Second response submitted');
     

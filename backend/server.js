@@ -1,7 +1,5 @@
 require('dotenv').config();
 const express = require('express');
-const path = require('path');
-const fs = require('fs').promises;
 const mongoose = require('mongoose');
 const cors = require('cors');
 const helmet = require('helmet');
@@ -12,8 +10,6 @@ const authRoutes = require('./routes/auth');
 const interviewRoutes = require('./routes/interview');
 const analysisRoutes = require('./routes/analysis');
 const userRoutes = require('./routes/user');
-const multimediaRoutes = require('./routes/multimedia');
-const systemRoutes = require('./routes/system');
 
 const app = express();
 const PORT = process.env.PORT || 5001;
@@ -44,22 +40,11 @@ mongoose.connect(process.env.MONGODB_URI || 'mongodb://localhost:27017/insightiq
 .then(() => console.log('Connected to MongoDB'))
 .catch(err => console.error('MongoDB connection error:', err));
 
-// Ensure uploads directory exists
-const uploadDir = path.join(__dirname, 'uploads');
-fs.mkdir(uploadDir, { recursive: true })
-  .then(() => console.log('Uploads directory ready'))
-  .catch(err => console.error('Error creating uploads directory:', err));
-
-// Static file serving for uploads
-app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
-
 // Routes
 app.use('/api/auth', authRoutes);
 app.use('/api/interviews', interviewRoutes);
 app.use('/api/analysis', analysisRoutes);
 app.use('/api/users', userRoutes);
-app.use('/api/multimedia', multimediaRoutes);
-app.use('/api/system', systemRoutes);
 
 // Health check endpoint
 app.get('/api/health', (req, res) => {

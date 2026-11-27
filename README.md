@@ -1,12 +1,12 @@
 # InsightIQ - AI-Powered Interview Practice Platform
 
-🎯 **An interactive web platform where candidates can practice interviews with AI-powered sentiment analysis and personalized feedback.**
+🎯 **An interactive web platform where candidates can practice text-based interviews with AI-powered sentiment analysis and personalized feedback.**
 
 ## 🔑 Core Features
 
-- **Interview Simulation** 🎤 - Voice/video/text interview practice with dynamic questions
-- **Sentiment Analysis Engine** 🧠 - Analyzes tone, confidence, and emotional patterns
-- **AI-Powered Feedback** ✍️ - Personalized suggestions for improvement
+- **Text-Based Interview Simulation** ✍️ - Practice dynamic technical, behavioral, HR, and situational questions
+- **Sentiment Analysis Engine** 🧠 - Analyzes tone, confidence, clarity, and answer relevance
+- **AI-Powered Feedback** 💡 - Personalized suggestions and answer quality grading
 - **Performance Dashboard** 📊 - Visual progress tracking and analytics
 - **Gamification** 🏆 - Badges, achievements, and progress tracking
 
@@ -22,12 +22,11 @@
 - **Node.js** with **Express.js** REST API
 - **MongoDB** for data storage
 - **JWT** for authentication
-- **HuggingFace Transformers** for sentiment analysis
+- **Natural & Sentiment** for text analysis and answer scoring
 
 ### AI/ML Integration
-- **HuggingFace Transformers** for natural language processing
-- **Speech-to-text** APIs for voice analysis
-- **Sentiment analysis** for emotional tone evaluation
+- **Custom Sentiment Analysis** for tone, clarity, and confidence evaluation
+- **TF-IDF Answer Scoring** for comparing responses against expected answers
 
 ## 📁 Project Structure
 

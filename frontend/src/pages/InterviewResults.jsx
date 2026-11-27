@@ -1,10 +1,7 @@
 import { useState, useEffect } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
 import { 
-  BarChart3, 
-  TrendingUp, 
   Target, 
-  Award, 
   Clock,
   MessageSquare,
   CheckCircle,
@@ -12,17 +9,14 @@ import {
   ArrowLeft,
   Download,
   Share2,
-  Video,
-  Mic,
-  Eye,
-  User,
   Zap,
   Star
 } from 'lucide-react'
 import { motion } from 'framer-motion'
 import api from '../utils/api'
 import toast from 'react-hot-toast'
-import { getPerformanceGrade, calculateOverallGradeFromScores } from '../utils/gradeUtils'
+import { getPerformanceGrade } from '../utils/gradeUtils'
+import { jsPDF } from 'jspdf'
 
 const InterviewResults = () => {
   const { id } = useParams()
@@ -81,16 +75,13 @@ const InterviewResults = () => {
       return {
         avgConfidence: 0,
         avgClarity: 0,
-        avgPresence: 0,
         avgAnswerScore: 0,
         totalWords: 0,
         avgResponseTime: 0,
         strengthsCount: 0,
         improvementsCount: 0,
-        hasMultimedia: false,
-        multimediaCount: 0,
-        videoCount: 0,
-        audioCount: 0
+        answeredCount: 0,
+        totalCount: questions.length
       }
     }
 
@@ -106,12 +97,6 @@ const InterviewResults = () => {
       ? questionsWithScores.reduce((sum, q) => sum + (q.analysis.answerScore.score || 0), 0) / questionsWithScores.length
       : 0
 
-    // Calculate average presence (for video responses)
-    const videoQuestions = answeredQuestions.filter(q => q.analysis?.nonVerbal)
-    const avgPresence = videoQuestions.length > 0 
-      ? videoQuestions.reduce((sum, q) => sum + (q.analysis.nonVerbal.overallPresence || 0), 0) / videoQuestions.length
-      : 0
-
     const totalWords = answeredQuestions.reduce((sum, q) => 
       sum + (q.analysis?.communication?.wordCount || 0), 0)
 
@@ -121,28 +106,16 @@ const InterviewResults = () => {
     const allStrengths = answeredQuestions.flatMap(q => q.analysis?.strengths || [])
     const allImprovements = answeredQuestions.flatMap(q => q.analysis?.suggestedImprovements || [])
 
-    // Count multimedia responses
-    const multimediaQuestions = answeredQuestions.filter(q => 
-      q.response?.audioUrl || q.response?.videoUrl
-    )
-    const videoCount = answeredQuestions.filter(q => q.response?.videoUrl).length
-    const audioCount = answeredQuestions.filter(q => q.response?.audioUrl).length
-
     return {
       avgConfidence: parseFloat(avgConfidence.toFixed(1)),
       avgClarity: parseFloat(avgClarity.toFixed(1)),
-      avgPresence: parseFloat(avgPresence.toFixed(1)),
       avgAnswerScore: parseFloat(avgAnswerScore.toFixed(1)),
       totalWords,
       avgResponseTime: Math.round(avgResponseTime),
       strengthsCount: allStrengths.length,
       improvementsCount: allImprovements.length,
       answeredCount: answeredQuestions.length,
-      totalCount: questions.length,
-      hasMultimedia: multimediaQuestions.length > 0,
-      multimediaCount: multimediaQuestions.length,
-      videoCount,
-      audioCount
+      totalCount: questions.length
     }
   }
 
@@ -160,87 +133,193 @@ const InterviewResults = () => {
     const downloadStats = calculateOverallStats(interview.questions)
     const downloadGrade = getPerformanceGrade(downloadStats.avgConfidence, downloadStats.avgClarity, downloadStats.avgAnswerScore)
     
-    // Create downloadable content
-    let content = 'INTERVIEW RESULTS REPORT\\n========================\\n\\n'
-    content += 'Interview: ' + interview.title + '\\n'
-    content += 'Type: ' + interview.type.charAt(0).toUpperCase() + interview.type.slice(1) + '\\n'
-    content += 'Difficulty: ' + interview.difficulty.charAt(0).toUpperCase() + interview.difficulty.slice(1) + '\\n'
-    content += 'Completed: ' + new Date(interview.completedAt).toLocaleDateString() + '\\n'
-    content += 'Overall Grade: ' + downloadGrade.grade + '\\n\\n'
+    // Create PDF document
+    const doc = new jsPDF()
     
-    content += 'PERFORMANCE SUMMARY\\n==================\\n'
-    content += 'Confidence Score: ' + downloadStats.avgConfidence + '/10\\n'
-    content += 'Clarity Score: ' + downloadStats.avgClarity + '/10\\n'
-    content += 'Answer Quality: ' + downloadStats.avgAnswerScore + '/10\\n'
-    content += 'Questions Answered: ' + downloadStats.answeredCount + '/' + downloadStats.totalCount + '\\n'
-    content += 'Average Response Time: ' + formatTime(downloadStats.avgResponseTime) + '\\n'
-    content += 'Total Words: ' + downloadStats.totalWords + '\\n\\n'
+    // Set font styles
+    doc.setFontSize(20)
+    doc.text('INTERVIEW RESULTS REPORT', 105, 20, null, null, 'center')
+    
+    doc.setLineWidth(0.5)
+    doc.line(20, 25, 190, 25)
+    
+    doc.setFontSize(12)
+    
+    // Add interview details
+    let yPos = 35
+    doc.text(`Interview: ${interview.title}`, 20, yPos)
+    yPos += 7
+    doc.text(`Type: ${interview.type.charAt(0).toUpperCase() + interview.type.slice(1)}`, 20, yPos)
+    yPos += 7
+    doc.text(`Difficulty: ${interview.difficulty.charAt(0).toUpperCase() + interview.difficulty.slice(1)}`, 20, yPos)
+    yPos += 7
+    doc.text(`Completed: ${new Date(interview.completedAt).toLocaleDateString()}`, 20, yPos)
+    yPos += 7
+    doc.text(`Overall Grade: ${downloadGrade.grade}`, 20, yPos)
+    
+    // Performance Summary
+    yPos += 15
+    doc.setFontSize(16)
+    doc.text('PERFORMANCE SUMMARY', 20, yPos)
+    doc.setFontSize(12)
+    yPos += 10
+    doc.text(`Confidence Score: ${downloadStats.avgConfidence}/10`, 20, yPos)
+    yPos += 7
+    doc.text(`Clarity Score: ${downloadStats.avgClarity}/10`, 20, yPos)
+    yPos += 7
+    doc.text(`Answer Quality: ${downloadStats.avgAnswerScore}/10`, 20, yPos)
+    yPos += 7
+    doc.text(`Questions Answered: ${downloadStats.answeredCount}/${downloadStats.totalCount}`, 20, yPos)
+    yPos += 7
+    doc.text(`Average Response Time: ${formatTime(downloadStats.avgResponseTime)}`, 20, yPos)
+    yPos += 7
+    doc.text(`Total Words: ${downloadStats.totalWords}`, 20, yPos)
     
     // Add AI feedback if available
     if (interview.feedback?.ai) {
-      content += 'AI FEEDBACK\\n===========\\n'
-      content += interview.feedback.ai.summary + '\\n\\n'
+      yPos += 15
+      doc.setFontSize(16)
+      doc.text('AI FEEDBACK', 20, yPos)
+      doc.setFontSize(12)
+      yPos += 10
+      
+      // Split feedback summary into lines
+      const summaryLines = doc.splitTextToSize(interview.feedback.ai.summary, 170)
+      summaryLines.forEach(line => {
+        if (yPos > 280) { // Create new page if needed
+          doc.addPage()
+          yPos = 20
+        }
+        doc.text(line, 20, yPos)
+        yPos += 7
+      })
       
       if (interview.feedback.ai.recommendations?.length > 0) {
-        content += 'RECOMMENDATIONS:\\n'
+        yPos += 10
+        doc.setFontSize(14)
+        doc.text('RECOMMENDATIONS:', 20, yPos)
+        doc.setFontSize(12)
+        yPos += 7
+        
         interview.feedback.ai.recommendations.forEach((rec, i) => {
-          content += (i + 1) + '. ' + rec + '\\n'
+          if (yPos > 280) { // Create new page if needed
+            doc.addPage()
+            yPos = 20
+          }
+          const recLines = doc.splitTextToSize(`${i + 1}. ${rec}`, 170)
+          recLines.forEach(line => {
+            doc.text(line, 20, yPos)
+            yPos += 7
+          })
         })
-        content += '\\n'
       }
       
       if (interview.feedback.ai.nextSteps?.length > 0) {
-        content += 'NEXT STEPS:\\n'
+        yPos += 10
+        doc.setFontSize(14)
+        doc.text('NEXT STEPS:', 20, yPos)
+        doc.setFontSize(12)
+        yPos += 7
+        
         interview.feedback.ai.nextSteps.forEach((step, i) => {
-          content += (i + 1) + '. ' + step + '\\n'
+          if (yPos > 280) { // Create new page if needed
+            doc.addPage()
+            yPos = 20
+          }
+          const stepLines = doc.splitTextToSize(`${i + 1}. ${step}`, 170)
+          stepLines.forEach(line => {
+            doc.text(line, 20, yPos)
+            yPos += 7
+          })
         })
-        content += '\\n'
       }
     }
     
-    content += 'QUESTION-BY-QUESTION ANALYSIS\\n==============================\\n'
+    // Question-by-Question Analysis
+    yPos += 15
+    doc.setFontSize(16)
+    doc.text('QUESTION-BY-QUESTION ANALYSIS', 20, yPos)
+    doc.setFontSize(12)
+    yPos += 10
     
     // Add each question analysis
     interview.questions.forEach((question, index) => {
-      const hasResponse = question.response && question.analysis
-      content += '\\nQuestion ' + (index + 1) + ': ' + question.text + '\\n'
-      content += 'Category: ' + (question.category || 'General') + '\\n'
-      
-      if (hasResponse) {
-        content += '\\nYour Response:\\n' + question.response.text + '\\n\\n'
-        content += 'Response Time: ' + formatTime(question.response.duration || 0) + '\\n'
-        content += 'Word Count: ' + (question.analysis.communication?.wordCount || 0) + '\\n'
-        content += 'Confidence: ' + (question.analysis.confidence?.score?.toFixed(1) || 0) + '/10\\n'
-        content += 'Clarity: ' + (question.analysis.communication?.clarity?.toFixed(1) || 0) + '/10\\n'
-        if (question.analysis.answerScore?.score !== undefined) {
-          content += 'Answer Quality: ' + question.analysis.answerScore.score.toFixed(1) + '/10 (' + (question.analysis.answerScore.grade || 'N/A') + ')\\n'
-        }
-        content += '\\n'
-        
-        const strengths = question.analysis.strengths?.join(', ') || 'None identified'
-        const improvements = question.analysis.suggestedImprovements?.join('; ') || 'None suggested'
-        content += 'Strengths: ' + strengths + '\\n'
-        content += 'Improvements: ' + improvements + '\\n'
-      } else {
-        content += '\\nNot answered\\n'
+      if (yPos > 270) { // Create new page if needed
+        doc.addPage()
+        yPos = 20
       }
       
-      content += '\\n==================================================\\n'
+      const hasResponse = question.response && question.analysis
+      
+      // Question header
+      doc.setFontSize(14)
+      doc.text(`Question ${index + 1}: ${question.text}`, 20, yPos)
+      doc.setFontSize(12)
+      yPos += 7
+      doc.text(`Category: ${question.category || 'General'}`, 20, yPos)
+      yPos += 10
+      
+      if (hasResponse) {
+        // Response section
+        doc.setFontSize(12)
+        doc.text('Your Response:', 20, yPos)
+        yPos += 7
+        
+        const responseLines = doc.splitTextToSize(question.response.text, 170)
+        responseLines.forEach(line => {
+          if (yPos > 280) { // Create new page if needed
+            doc.addPage()
+            yPos = 20
+          }
+          doc.text(line, 25, yPos)
+          yPos += 7
+        })
+        
+        yPos += 7
+        doc.text(`Response Time: ${formatTime(question.response.duration || 0)}`, 20, yPos)
+        yPos += 7
+        doc.text(`Word Count: ${question.analysis.communication?.wordCount || 0}`, 20, yPos)
+        yPos += 7
+        doc.text(`Confidence: ${(question.analysis.confidence?.score?.toFixed(1) || 0)}/10`, 20, yPos)
+        yPos += 7
+        doc.text(`Clarity: ${(question.analysis.communication?.clarity?.toFixed(1) || 0)}/10`, 20, yPos)
+        yPos += 7
+        
+        if (question.analysis.answerScore?.score !== undefined) {
+          doc.text(`Answer Quality: ${question.analysis.answerScore.score.toFixed(1)}/10 (${question.analysis.answerScore.grade || 'N/A'})`, 20, yPos)
+          yPos += 7
+        }
+        
+        yPos += 7
+        
+        // Strengths
+        const strengths = question.analysis.strengths?.join(', ') || 'None identified'
+        doc.text(`Strengths: ${strengths}`, 20, yPos)
+        yPos += 7
+        
+        // Improvements
+        const improvements = question.analysis.suggestedImprovements?.join('; ') || 'None suggested'
+        doc.text(`Improvements: ${improvements}`, 20, yPos)
+      } else {
+        doc.text('Not answered', 20, yPos)
+        yPos += 7
+      }
+      
+      // Separator
+      yPos += 10
+      doc.setLineWidth(0.2)
+      doc.line(20, yPos, 190, yPos)
+      yPos += 10
     })
     
-    content += '\\nGenerated on: ' + new Date().toLocaleString() + '\\n'
-    content += 'Powered by InsightIQ\\n'
-
-    // Create and download file
-    const blob = new Blob([content], { type: 'text/plain' })
-    const url = window.URL.createObjectURL(blob)
-    const link = document.createElement('a')
-    link.href = url
-    link.download = interview.title.replace(/[^a-z0-9]/gi, '_').toLowerCase() + '_results.txt'
-    document.body.appendChild(link)
-    link.click()
-    document.body.removeChild(link)
-    window.URL.revokeObjectURL(url)
+    // Footer
+    yPos = yPos > 280 ? 20 : yPos
+    doc.text(`Generated on: ${new Date().toLocaleString()}`, 20, yPos)
+    yPos += 7
+    doc.text('Powered by InsightIQ', 20, yPos)
+    
+    // Save the PDF
+    doc.save(`${interview.title.replace(/[^a-z0-9]/gi, '_').toLowerCase()}_results.pdf`)
     
     toast.success('Interview results downloaded successfully!')
   }

@@ -13,14 +13,13 @@
     "axios": "^1.6.2",
     "chart.js": "^4.4.0",
     "framer-motion": "^10.16.16",
+    "jspdf": "^3.0.3",
     "lucide-react": "^0.294.0",
-    "microphone-stream": "^6.0.1",
     "react": "^18.2.0",
     "react-chartjs-2": "^5.2.0",
     "react-dom": "^18.2.0",
     "react-hot-toast": "^2.4.1",
     "react-router-dom": "^6.20.1",
-    "react-webcam": "^7.2.0",
     "zustand": "^4.4.7"
   },
   "devDependencies": {

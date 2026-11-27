@@ -1,54 +1,13 @@
 const express = require('express');
-const multer = require('multer');
-const path = require('path');
-const fs = require('fs').promises;
 const Interview = require('../models/Interview');
 const QuestionBank = require('../models/QuestionBank');
 const User = require('../models/User');
 const { authMiddleware } = require('../middleware/auth');
 const sentimentAnalyzer = require('../utils/sentimentAnalysis');
+const { scoreAnswer } = require('../utils/answerScoring');
 const { calculateOverallGradeFromScores } = require('../../shared/gradeUtils');
 
 const router = express.Router();
-
-// Configure multer for file uploads
-const storage = multer.diskStorage({
-  destination: async (req, file, cb) => {
-    const uploadPath = path.join(__dirname, '../uploads', req.user._id.toString());
-    try {
-      await fs.mkdir(uploadPath, { recursive: true });
-      cb(null, uploadPath);
-    } catch (error) {
-      cb(error);
-    }
-  },
-  filename: (req, file, cb) => {
-    const uniqueSuffix = Date.now() + '-' + Math.round(Math.random() * 1E9);
-    const extension = path.extname(file.originalname);
-    cb(null, `${file.fieldname}-${uniqueSuffix}${extension}`);
-  }
-});
-
-const fileFilter = (req, file, cb) => {
-  // Accept audio and video files
-  const allowedTypes = /webm|mp4|avi|mov|wav|mp3|ogg|m4a/;
-  const extname = allowedTypes.test(path.extname(file.originalname).toLowerCase());
-  const mimetype = /audio|video/.test(file.mimetype);
-  
-  if (extname && mimetype) {
-    return cb(null, true);
-  } else {
-    cb(new Error('Only audio and video files are allowed'));
-  }
-};
-
-const upload = multer({
-  storage: storage,
-  limits: {
-    fileSize: 100 * 1024 * 1024 // 100MB limit
-  },
-  fileFilter: fileFilter
-});
 
 // @route   GET /api/interviews
 // @desc    Get user's interviews with pagination
@@ -71,8 +30,7 @@ router.get('/', authMiddleware, async (req, res) => {
     const interviews = await Interview.find(filter)
       .sort({ createdAt: -1 })
       .skip(skip)
-      .limit(limit)
-      .select('-questions.response.audioUrl -questions.response.videoUrl'); // Exclude large files from list
+      .limit(limit);
 
     const total = await Interview.countDocuments(filter);
 
@@ -267,225 +225,115 @@ router.put('/:id/start', authMiddleware, async (req, res) => {
 });
 
 // @route   PUT /api/interviews/:id/questions/:questionId/response
-// @desc    Submit response for a question (with optional media)
+// @desc    Submit text response for a question
 // @access  Private
-router.put('/:id/questions/:questionId/response', 
-  authMiddleware, 
-  upload.fields([
-    { name: 'audio', maxCount: 1 },
-    { name: 'video', maxCount: 1 }
-  ]),
-  async (req, res) => {
-    try {
-      const userId = req.user._id;
-      const { id: interviewId, questionId } = req.params;
-      const { text, duration } = req.body;
+router.put('/:id/questions/:questionId/response', authMiddleware, async (req, res) => {
+  try {
+    const userId = req.user._id;
+    const { id: interviewId, questionId } = req.params;
+    const { text, duration } = req.body;
 
-      console.log('Request validation:', {
-        hasText: !!text,
-        textLength: text?.length || 0,
-        textTrimmed: text?.trim?.() || '',
-        hasFiles: !!req.files,
-        fileKeys: req.files ? Object.keys(req.files) : [],
-        duration
-      });
-
-      // Check if we have either text content or media files
-      const hasTextContent = text && text.trim().length > 0;
-      const hasMediaFiles = req.files && (req.files.audio?.length > 0 || req.files.video?.length > 0);
-      
-      if (!hasTextContent && !hasMediaFiles) {
-        console.log('Validation failed: no text content or media files');
-        return res.status(400).json({
-          error: 'Validation error',
-          message: 'Either text response or media file is required'
-        });
-      }
-
-      console.log('Validation passed:', { hasTextContent, hasMediaFiles });
-
-      const interview = await Interview.findOne({
-        _id: interviewId,
-        user: userId
-      });
-
-      if (!interview) {
-        return res.status(404).json({
-          error: 'Interview not found',
-          message: 'Interview not found or access denied'
-        });
-      }
-
-      if (interview.status !== 'in-progress') {
-        return res.status(400).json({
-          error: 'Invalid status',
-          message: 'Interview must be in progress to submit responses'
-        });
-      }
-
-      // Find the question
-      const questionIndex = interview.questions.findIndex(q => q.id === questionId);
-      
-      if (questionIndex === -1) {
-        return res.status(404).json({
-          error: 'Question not found',
-          message: 'Question not found in this interview'
-        });
-      }
-
-      // Handle media files
-      let audioFile = null;
-      let videoFile = null;
-      let mediaType = null;
-
-      console.log('Files received:', req.files);
-      console.log('Request body:', { text, duration });
-
-      if (req.files) {
-        if (req.files.audio && req.files.audio[0]) {
-          audioFile = req.files.audio[0].path;
-          mediaType = 'audio';
-          console.log('Audio file uploaded:', audioFile);
-        }
-        if (req.files.video && req.files.video[0]) {
-          videoFile = req.files.video[0].path;
-          mediaType = 'video';
-          console.log('Video file uploaded:', videoFile);
-        }
-      }
-
-      // Analyze the response (text + multimedia)
-      console.log('Analyzing multimedia response:', { text, mediaType, audioFile, videoFile });
-      
-      let analysis;
-      try {
-        if (mediaType && (audioFile || videoFile)) {
-          const mediaPath = videoFile || audioFile;
-          console.log('Attempting multimedia analysis for:', mediaPath);
-          analysis = await sentimentAnalyzer.analyzeMultimediaResponse(text || '', mediaPath, mediaType);
-        } else {
-          console.log('Performing text-only analysis');
-          // Pass the question type to the analyzer
-          const questionType = interview.type; // technical, behavioral, hr, etc.
-          analysis = sentimentAnalyzer.analyzeText(text || '', questionType);
-        }
-        console.log('Analysis completed successfully');
-      } catch (analysisError) {
-        console.error('Analysis error:', analysisError);
-        // Fallback to text analysis if multimedia analysis fails
-        console.log('Falling back to text-only analysis');
-        const questionType = interview.type; // technical, behavioral, hr, etc.
-        analysis = sentimentAnalyzer.analyzeText(text || '', questionType);
-      }
-
-      // Update question with response and analysis
-      const responseData = {
-        text: text || '',
-        duration: duration || 0,
-        submittedAt: new Date()
-      };
-
-      // Store media file paths
-      if (audioFile) {
-        const relativePath = path.relative(path.join(__dirname, '../uploads'), audioFile);
-        responseData.audioUrl = `/uploads/${relativePath.replace(/\\/g, '/')}`;
-        console.log('Audio file stored at:', responseData.audioUrl);
-      }
-      if (videoFile) {
-        const relativePath = path.relative(path.join(__dirname, '../uploads'), videoFile);
-        responseData.videoUrl = `/uploads/${relativePath.replace(/\\/g, '/')}`;
-        console.log('Video file stored at:', responseData.videoUrl);
-      }
-
-      interview.questions[questionIndex].response = responseData;
-      interview.questions[questionIndex].analysis = analysis;
-
-      // Add some strengths based on analysis
-      const strengths = [];
-      
-      // Score the answer against expected answer if available
-      const { scoreAnswer } = require('../utils/answerScoring');
-      // Fix: properly access question data
-      const questionData = interview.questions[questionIndex];
-      
-      if (questionData && questionData.expectedAnswer && responseData.text) {
-        const scoringResult = scoreAnswer(responseData.text, questionData.expectedAnswer);
-        
-        // Add scoring results to the analysis
-        interview.questions[questionIndex].analysis.answerScore = {
-          score: scoringResult.score,
-          grade: scoringResult.grade || 'C', // Use the grade from scoring system
-          feedback: scoringResult.feedback
-        };
-        
-        // Add answer quality to strengths or areas for improvement
-        if (scoringResult.score >= 7) {
-          strengths.push('Strong answer content');
-        }
-        
-        // Add grade-based strengths
-        if (scoringResult.grade && ['A+', 'A', 'A-', 'B+'].includes(scoringResult.grade)) {
-          strengths.push('Excellent answer quality');
-        }
-      }
-      if (analysis.confidence.score >= 7) strengths.push('Confident delivery');
-      if (analysis.communication.clarity >= 7) strengths.push('Clear communication');
-      if (analysis.sentiment && analysis.sentiment.positivity > 0.6) strengths.push('Positive attitude');
-      if (analysis.communication.wordCount > 50) strengths.push('Detailed response');
-      
-      // Add multimedia-specific strengths
-      if (analysis.nonVerbal) {
-        if (analysis.nonVerbal.eyeContact.score >= 8) strengths.push('Excellent eye contact');
-        if (analysis.nonVerbal.posture.score >= 8) strengths.push('Professional posture');
-        if (analysis.nonVerbal.overallPresence >= 8) strengths.push('Strong screen presence');
-      }
-      
-      if (analysis.communication.wordsPerMinute && 
-          analysis.communication.wordsPerMinute >= 120 && 
-          analysis.communication.wordsPerMinute <= 150) {
-        strengths.push('Optimal speaking pace');
-      }
-
-      interview.questions[questionIndex].analysis.strengths = strengths;
-
-      await interview.save();
-
-      res.json({
-        message: 'Response submitted and analyzed successfully',
-        analysis: interview.questions[questionIndex].analysis,
-        question: {
-          id: questionId,
-          hasResponse: true,
-          hasMedia: !!(audioFile || videoFile),
-          mediaType: mediaType,
-          submittedAt: interview.questions[questionIndex].response.submittedAt
-        }
-      });
-    } catch (error) {
-      console.error('Submit response error:', error);
-      
-      // Clean up uploaded files on error
-      if (req.files) {
-        const filesToCleanup = [];
-        if (req.files.audio) filesToCleanup.push(...req.files.audio.map(f => f.path));
-        if (req.files.video) filesToCleanup.push(...req.files.video.map(f => f.path));
-        
-        for (const filePath of filesToCleanup) {
-          try {
-            await fs.unlink(filePath);
-          } catch (cleanupError) {
-            console.warn('Failed to cleanup file:', filePath, cleanupError.message);
-          }
-        }
-      }
-      
-      res.status(500).json({
-        error: 'Server error',
-        message: 'Failed to submit response'
+    if (!text || !text.trim()) {
+      return res.status(400).json({
+        error: 'Validation error',
+        message: 'Text response is required'
       });
     }
+
+    const interview = await Interview.findOne({
+      _id: interviewId,
+      user: userId
+    });
+
+    if (!interview) {
+      return res.status(404).json({
+        error: 'Interview not found',
+        message: 'Interview not found or access denied'
+      });
+    }
+
+    if (interview.status !== 'in-progress') {
+      return res.status(400).json({
+        error: 'Invalid status',
+        message: 'Interview must be in progress to submit responses'
+      });
+    }
+
+    // Find the question
+    const questionIndex = interview.questions.findIndex(q => q.id === questionId);
+
+    if (questionIndex === -1) {
+      return res.status(404).json({
+        error: 'Question not found',
+        message: 'Question not found in this interview'
+      });
+    }
+
+    // Perform text analysis
+    const questionType = interview.type;
+    const analysis = sentimentAnalyzer.analyzeText(text, questionType);
+
+    // Update question with response and analysis
+    const responseData = {
+      text: text.trim(),
+      duration: duration || 0,
+      submittedAt: new Date()
+    };
+
+    interview.questions[questionIndex].response = responseData;
+    interview.questions[questionIndex].analysis = analysis;
+
+    // Add strengths based on analysis
+    const strengths = [];
+
+    // Score the answer against expected answer if available
+    const questionData = interview.questions[questionIndex];
+
+    if (questionData && questionData.expectedAnswer && responseData.text) {
+      const scoringResult = scoreAnswer(responseData.text, questionData.expectedAnswer);
+
+      interview.questions[questionIndex].analysis.answerScore = {
+        score: scoringResult.score,
+        grade: scoringResult.grade || 'C',
+        feedback: scoringResult.feedback
+      };
+
+      if (scoringResult.score >= 7) {
+        strengths.push('Strong answer content');
+      }
+
+      if (scoringResult.grade && ['A+', 'A', 'A-', 'B+'].includes(scoringResult.grade)) {
+        strengths.push('Excellent answer quality');
+      }
+    }
+    if (analysis.confidence.score >= 7) strengths.push('Confident tone');
+    if (analysis.communication.clarity >= 7) strengths.push('Clear communication');
+    if (analysis.sentiment && analysis.sentiment.positivity > 0.6) strengths.push('Positive attitude');
+    if (analysis.communication.wordCount > 50) strengths.push('Detailed response');
+
+    interview.questions[questionIndex].analysis.strengths = strengths;
+
+    await interview.save();
+
+    res.json({
+      message: 'Response submitted and analyzed successfully',
+      analysis: interview.questions[questionIndex].analysis,
+      question: {
+        id: questionId,
+        text: responseData.text,
+        duration: responseData.duration,
+        hasResponse: true,
+        submittedAt: responseData.submittedAt
+      }
+    });
+  } catch (error) {
+    console.error('Submit response error:', error);
+    res.status(500).json({
+      error: 'Server error',
+      message: 'Failed to submit response'
+    });
   }
-);
+});
 
 // @route   PUT /api/interviews/:id/complete
 // @desc    Complete an interview
@@ -559,7 +407,7 @@ router.put('/:id/complete', authMiddleware, async (req, res) => {
     }
 
     // Generate AI feedback
-    const answeredQuestions = interview.questions.filter(q => q.response && (q.response.text || q.response.audioUrl || q.response.videoUrl));
+    const answeredQuestions = interview.questions.filter(q => q.response && q.response.text);
     
     console.log(`Interview completion: ${answeredQuestions.length} answered questions out of ${interview.questions.length} total`);
     
@@ -597,12 +445,9 @@ router.put('/:id/complete', authMiddleware, async (req, res) => {
       const totalWordCount = answeredQuestions.reduce((sum, q) => {
         let wordCount = 0;
         
-        // Get word count from analysis (which should include transcribed text)
         if (q.analysis?.communication?.wordCount) {
           wordCount = q.analysis.communication.wordCount;
-        } 
-        // Fallback to text response word count
-        else if (q.response?.text) {
+        } else if (q.response?.text) {
           wordCount = q.response.text.trim().split(/\s+/).filter(word => word.length > 0).length;
         }
         
@@ -611,17 +456,6 @@ router.put('/:id/complete', authMiddleware, async (req, res) => {
 
       const totalFillerWords = answeredQuestions.reduce((sum, q) => 
         sum + (q.analysis?.communication?.fillerWords || 0), 0);
-
-      // Check for multimedia responses
-      const multimediaQuestions = answeredQuestions.filter(q => 
-        q.analysis?.nonVerbal || q.analysis?.mediaAnalysis
-      );
-      
-      const hasMultimedia = multimediaQuestions.length > 0;
-      const avgPresence = hasMultimedia 
-        ? multimediaQuestions.reduce((sum, q) => 
-            sum + (q.analysis.nonVerbal?.overallPresence || 0), 0) / multimediaQuestions.length
-        : 0;
         
       // Generate overall analysis
       interview.overallAnalysis = {
@@ -632,15 +466,12 @@ router.put('/:id/complete', authMiddleware, async (req, res) => {
         totalQuestions: interview.questions.length,
         communicationScore: 0, // Will be calculated by pre-save hook
         sentimentScore: 0, // Will be calculated by pre-save hook
-        multimediaScore: 0, // Will be calculated by pre-save hook
         overallScore: 0, // Will be calculated by pre-save hook
         strengths: [], // Will be calculated by pre-save hook
         improvements: [], // Will be calculated by pre-save hook
         grade: overallGrade,
         breakdown: {
           textAnalysis: 0, // Will be calculated by pre-save hook
-          audioQuality: 0, // Will be calculated by pre-save hook
-          videoPresence: 0, // Will be calculated by pre-save hook
           overallPerformance: 0 // Will be calculated by pre-save hook
         }
       };
@@ -657,22 +488,17 @@ router.put('/:id/complete', authMiddleware, async (req, res) => {
         summary += ` You provided a total of ${totalWordCount} words across all responses.`;
       }
       
-      if (hasMultimedia) {
-        summary += ` Your multimedia responses showed an average presence score of ${avgPresence.toFixed(1)}/10.`;
-      }
-      
       const recommendations = [];
       const nextSteps = [];
 
-      // Enhanced recommendations based on multimedia analysis
       if (avgConfidence < 7) {
-        recommendations.push('Practice speaking with more conviction about your achievements');
-        nextSteps.push('Record yourself answering common interview questions');
+        recommendations.push('Practice using more assertive, confident language about your achievements');
+        nextSteps.push('Review and refine your phrasing to highlight measurable outcomes');
       }
 
       if (avgClarity < 7) {
         recommendations.push('Work on structuring your answers more clearly using the STAR method');
-        nextSteps.push('Practice organizing your thoughts before speaking');
+        nextSteps.push('Practice organizing your thoughts into clear paragraphs before submitting');
       }
 
       // Add recommendations based on answer content score
@@ -682,8 +508,8 @@ router.put('/:id/complete', authMiddleware, async (req, res) => {
       }
 
       if (totalFillerWords > answeredQuestions.length * 3) {
-        recommendations.push('Reduce filler words by taking brief pauses to collect your thoughts');
-        nextSteps.push('Practice mindful speaking exercises');
+        recommendations.push('Reduce filler words to make your written responses sharper and more concise');
+        nextSteps.push('Proofread your answers to trim unnecessary hedging words');
       }
       
       if (totalWordCount > 0 && totalWordCount / answeredQuestions.length < 30) {
@@ -691,40 +517,15 @@ router.put('/:id/complete', authMiddleware, async (req, res) => {
         nextSteps.push('Practice elaborating on your experiences with concrete details');
       }
 
-      if (hasMultimedia) {
-        if (avgPresence < 7) {
-          recommendations.push('Improve your screen presence by maintaining eye contact and good posture');
-          nextSteps.push('Practice video recording to become more comfortable on camera');
-        }
-        
-        const videoQuestions = multimediaQuestions.filter(q => q.analysis.nonVerbal);
-        if (videoQuestions.length > 0) {
-          const avgEyeContact = videoQuestions.reduce((sum, q) => 
-            sum + (q.analysis.nonVerbal.eyeContact?.score || 0), 0) / videoQuestions.length;
-          const avgPosture = videoQuestions.reduce((sum, q) => 
-            sum + (q.analysis.nonVerbal.posture?.score || 0), 0) / videoQuestions.length;
-          
-          if (avgEyeContact < 7) {
-            recommendations.push('Maintain better eye contact by looking directly at the camera');
-          }
-          if (avgPosture < 7) {
-            recommendations.push('Improve your posture - sit up straight and keep shoulders back');
-          }
-        }
-      }
-
-      if (avgConfidence >= 8 && avgClarity >= 8 && (!hasMultimedia || avgPresence >= 8)) {
+      if (avgConfidence >= 8 && avgClarity >= 8) {
         recommendations.push('Excellent communication skills! Continue practicing to maintain this level');
         nextSteps.push('Consider practicing more challenging interview scenarios');
       }
 
-      // Generate comprehensive feedback using the enhanced analyzer
-      // Temporarily disabled due to null reference issues
       let comprehensiveFeedback;
       try {
         comprehensiveFeedback = sentimentAnalyzer.generateComprehensiveFeedback(
-          { confidence: { score: avgConfidence }, communication: { clarity: avgClarity } },
-          hasMultimedia ? { nonVerbal: { overallPresence: avgPresence } } : null
+          { confidence: { score: avgConfidence }, communication: { clarity: avgClarity } }
         );
       } catch (feedbackError) {
         console.warn('Comprehensive feedback generation failed:', feedbackError.message);
@@ -859,92 +660,4 @@ router.delete('/:id', authMiddleware, async (req, res) => {
   }
 });
 
-// @route   GET /api/interviews/media/:userId/:filename
-// @desc    Serve uploaded media files
-// @access  Private
-router.get('/media/:userId/:filename', authMiddleware, async (req, res) => {
-  try {
-    const { userId, filename } = req.params;
-    const requestingUserId = req.user._id.toString();
-    
-    // Only allow users to access their own media files
-    if (userId !== requestingUserId) {
-      return res.status(403).json({
-        error: 'Access denied',
-        message: 'You can only access your own media files'
-      });
-    }
-    
-    const filePath = path.join(__dirname, '../uploads', userId, filename);
-    
-    // Check if file exists
-    try {
-      await fs.access(filePath);
-    } catch (error) {
-      return res.status(404).json({
-        error: 'File not found',
-        message: 'The requested media file was not found'
-      });
-    }
-    
-    // Set appropriate headers based on file type
-    const ext = path.extname(filename).toLowerCase();
-    let contentType = 'application/octet-stream';
-    
-    if (['.mp4', '.webm', '.avi', '.mov'].includes(ext)) {
-      contentType = `video/${ext.slice(1)}`;
-    } else if (['.wav', '.mp3', '.ogg', '.m4a'].includes(ext)) {
-      contentType = `audio/${ext.slice(1)}`;
-    }
-    
-    res.setHeader('Content-Type', contentType);
-    res.setHeader('Cache-Control', 'private, max-age=3600'); // Cache for 1 hour
-    
-    // Stream the file
-    const readStream = require('fs').createReadStream(filePath);
-    readStream.pipe(res);
-    
-  } catch (error) {
-    console.error('Serve media error:', error);
-    res.status(500).json({
-      error: 'Server error',
-      message: 'Failed to serve media file'
-    });
-  }
-});
-
 module.exports = router;
-
-// Cleanup function to remove old media files
-const cleanupOldMediaFiles = async () => {
-  try {
-    const uploadsDir = path.join(__dirname, '../uploads');
-    const userDirs = await fs.readdir(uploadsDir);
-    const now = Date.now();
-    const maxAge = 7 * 24 * 60 * 60 * 1000; // 7 days
-    
-    for (const userDir of userDirs) {
-      const userPath = path.join(uploadsDir, userDir);
-      const stat = await fs.stat(userPath);
-      
-      if (stat.isDirectory()) {
-        const files = await fs.readdir(userPath);
-        
-        for (const file of files) {
-          const filePath = path.join(userPath, file);
-          const fileStat = await fs.stat(filePath);
-          
-          if (now - fileStat.mtime.getTime() > maxAge) {
-            await fs.unlink(filePath);
-            console.log(`Cleaned up old media file: ${filePath}`);
-          }
-        }
-      }
-    }
-  } catch (error) {
-    console.error('Error during media cleanup:', error);
-  }
-};
-
-// Run cleanup every 24 hours
-setInterval(cleanupOldMediaFiles, 24 * 60 * 60 * 1000);

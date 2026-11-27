@@ -1,28 +1,17 @@
 import { useState, useEffect } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
 import { 
-  Mic, 
-  Video, 
   Play, 
-  Pause, 
   Send, 
   SkipForward, 
   Clock, 
-  Target,
   MessageSquare,
   CheckCircle,
   AlertCircle,
   BarChart3,
-  Brain,
-  Eye,
-  Settings,
   Star
 } from 'lucide-react'
 import { motion, AnimatePresence } from 'framer-motion'
-import InterviewMediaRecorder from '../components/MediaRecorder'
-import BodyLanguageAnalyzer from '../components/BodyLanguageAnalyzer'
-import MediaDeviceDebugger from '../components/MediaDeviceDebugger'
-import VideoRecordingDebugger from '../components/VideoRecordingDebugger'
 import api from '../utils/api'
 import toast from 'react-hot-toast'
 
@@ -34,28 +23,22 @@ const InterviewSession = () => {
   const [interview, setInterview] = useState(null)
   const [currentQuestionIndex, setCurrentQuestionIndex] = useState(0)
   const [response, setResponse] = useState('')
-  const [isRecording, setIsRecording] = useState(false)
+  const [isTimerActive, setIsTimerActive] = useState(false)
   const [timeElapsed, setTimeElapsed] = useState(0)
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [analysis, setAnalysis] = useState(null)
   const [isLoading, setIsLoading] = useState(true)
-  const [responseMode, setResponseMode] = useState('text') // 'text', 'audio', 'video'
-  const [recordedMedia, setRecordedMedia] = useState(null)
-  const [bodyLanguageAnalysis, setBodyLanguageAnalysis] = useState(null)
-  const [realtimeAnalysis, setRealtimeAnalysis] = useState(null)
-  const [showMediaDebugger, setShowMediaDebugger] = useState(false)
-  const [showVideoDebugger, setShowVideoDebugger] = useState(false)
   
   // Timer for tracking response time
   useEffect(() => {
     let interval
-    if (isRecording) {
+    if (isTimerActive) {
       interval = setInterval(() => {
         setTimeElapsed(prev => prev + 1)
       }, 1000)
     }
     return () => clearInterval(interval)
-  }, [isRecording])
+  }, [isTimerActive])
 
   // Load interview data
   useEffect(() => {
@@ -63,6 +46,9 @@ const InterviewSession = () => {
       try {
         const response = await api.get(`/interviews/${id}`)
         setInterview(response.data.interview)
+        if (response.data.interview?.status === 'in-progress') {
+          setIsTimerActive(true)
+        }
         setIsLoading(false)
       } catch (error) {
         toast.error('Failed to load interview')
@@ -78,18 +64,12 @@ const InterviewSession = () => {
   // Start interview
   const startInterview = async () => {
     try {
-      console.log('Starting interview with ID:', id)
-      console.log('Current interview status:', interview.status)
-      
-      const response = await api.put(`/interviews/${id}/start`)
-      console.log('Start interview response:', response.data)
-      
+      await api.put(`/interviews/${id}/start`)
       setInterview(prev => ({ ...prev, status: 'in-progress', startedAt: new Date() }))
-      setIsRecording(true)
+      setIsTimerActive(true)
       toast.success('Interview started!')
     } catch (error) {
       console.error('Start interview error:', error)
-      console.error('Error response:', error.response?.data)
       toast.error('Failed to start interview')
     }
   }
@@ -97,29 +77,16 @@ const InterviewSession = () => {
   // Submit response for current question
   const submitResponse = async () => {
     const hasText = response && response.trim().length > 0;
-    const hasMedia = recordedMedia && recordedMedia.blob;
-    const currentQuestionHasResponse = currentQuestion.response && 
-      (currentQuestion.response.text || currentQuestion.response.audioUrl || currentQuestion.response.videoUrl);
-    
-    console.log('Submit response state:', {
-      hasText,
-      hasMedia, 
-      currentQuestionHasResponse,
-      currentQuestionIndex,
-      totalQuestions: interview.questions.length,
-      interviewStatus: interview.status
-    });
+    const currentQuestionHasResponse = Boolean(currentQuestion.response?.text);
     
     // If it's the last question and already has a response, complete the interview
-    if (currentQuestionIndex === interview.questions.length - 1 && currentQuestionHasResponse && !hasText && !hasMedia) {
-      console.log('Last question already answered, completing interview');
+    if (currentQuestionIndex === interview.questions.length - 1 && currentQuestionHasResponse && !hasText) {
       completeInterview();
       return;
     }
     
-    // Otherwise, check if we have current input to submit
-    if (!hasText && !hasMedia) {
-      toast.error('Please provide a text response or record audio/video')
+    if (!hasText) {
+      toast.error('Please provide a text response')
       return
     }
 
@@ -127,44 +94,14 @@ const InterviewSession = () => {
     try {
       const questionId = interview.questions[currentQuestionIndex].id
       
-      // Create FormData for multipart upload
-      const formData = new FormData()
-      
-      // Always append text field (even if empty) for consistency
-      formData.append('text', response || '')
-      formData.append('duration', recordedMedia?.duration || timeElapsed)
-      
-      // Add media file if available
-      if (recordedMedia && recordedMedia.blob) {
-        console.log('Adding media file:', recordedMedia.type, recordedMedia.blob.size, 'bytes')
-        if (recordedMedia.type === 'video') {
-          formData.append('video', recordedMedia.blob, `video_${questionId}.webm`)
-        } else if (recordedMedia.type === 'audio') {
-          formData.append('audio', recordedMedia.blob, `audio_${questionId}.webm`)
-        }
-        
-        // Log FormData contents for debugging
-        console.log('FormData contents:');
-        for (let [key, value] of formData.entries()) {
-          console.log(key, typeof value === 'object' ? `${value.constructor.name} (${value.size || 0} bytes)` : value);
-        }
-      }
-      
-      console.log('Submitting response with:', { hasText, hasMedia, responseLength: response?.length || 0 })
-      
       const result = await api.put(
         `/interviews/${id}/questions/${questionId}/response`,
-        formData,
         {
-          headers: {
-            // Don't set Content-Type manually, let browser set it with boundary
-          },
+          text: response,
+          duration: timeElapsed
         }
       )
 
-      console.log('Response submission result:', result.data);
-      
-      // Update the interview state to ensure it stays 'in-progress'
       setInterview(prev => ({
         ...prev,
         status: 'in-progress',
@@ -184,7 +121,6 @@ const InterviewSession = () => {
       }, 3000)
     } catch (error) {
       console.error('Submit response error:', error)
-      console.error('Error details:', error.response?.data)
       const errorMessage = error.response?.data?.message || 'Failed to submit response'
       toast.error(errorMessage)
     } finally {
@@ -199,63 +135,25 @@ const InterviewSession = () => {
       setResponse('')
       setTimeElapsed(0)
       setAnalysis(null)
-      setIsRecording(true)
-      setRecordedMedia(null)
+      setIsTimerActive(true)
     } else {
       completeInterview()
     }
   }
 
-  // Handle media recording completion
-  const handleRecordingComplete = (recordingData) => {
-    setRecordedMedia(recordingData)
-    setTimeElapsed(recordingData.duration)
-    toast.success(`${recordingData.type} recording ready for submission`)
-  }
-
-  // Handle analysis completion from media recorder
-  const handleAnalysisComplete = (analysisData) => {
-    setAnalysis(analysisData)
-    toast.success('Real-time analysis completed!')
-  }
-
-  // Handle body language analysis updates
-  const handleBodyLanguageUpdate = (bodyLanguageData) => {
-    setBodyLanguageAnalysis(bodyLanguageData)
-  }
-
-  // Switch response mode
-  const switchResponseMode = (mode) => {
-    setResponseMode(mode)
-    setRecordedMedia(null)
-    setResponse('')
-  }
-
   // Complete the interview
   const completeInterview = async () => {
     try {
-      console.log('Attempting to complete interview:', interview.id)
-      console.log('Current interview status:', interview.status)
-      console.log('Questions answered:', interview.questions.filter(q => q.response).length)
-      
-      const result = await api.put(`/interviews/${id}/complete`)
-      console.log('Interview completion result:', result.data)
-      
+      await api.put(`/interviews/${id}/complete`)
       toast.success('Interview completed!')
-      
-      // Navigate to results page instead of interviews list
-      navigate(`/interviews/${id}/results`)
+      navigate(`/interview/${id}/results`)
     } catch (error) {
       console.error('Complete interview error:', error)
-      console.error('Error response:', error.response?.data)
-      
       const errorMessage = error.response?.data?.message || 'Failed to complete interview'
       toast.error(errorMessage)
       
-      // If the interview is already completed, navigate to results
       if (error.response?.status === 400 && error.response?.data?.message?.includes('status')) {
-        console.log('Interview already completed, navigating to results')
-        navigate(`/interviews/${id}/results`)
+        navigate(`/interview/${id}/results`)
       }
     }
   }
@@ -301,15 +199,6 @@ const InterviewSession = () => {
 
   return (
     <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-      {/* Media Device Debugger */}
-      {showMediaDebugger && (
-        <MediaDeviceDebugger onClose={() => setShowMediaDebugger(false)} />
-      )}
-      
-      {/* Video Recording Debugger */}
-      {showVideoDebugger && (
-        <VideoRecordingDebugger onClose={() => setShowVideoDebugger(false)} />
-      )}
       {/* Header */}
       <div className="mb-6">
         <div className="flex items-center justify-between mb-4">
@@ -346,7 +235,7 @@ const InterviewSession = () => {
             Ready to Start Your Interview?
           </h2>
           <p className="text-gray-600 mb-6">
-            You'll have {interview.questions.length} questions to answer. Take your time and speak confidently!
+            You'll have {interview.questions.length} questions to answer. Take your time and write thoughtful responses!
           </p>
           <button 
             onClick={startInterview}
@@ -397,7 +286,7 @@ const InterviewSession = () => {
           {/* Response Area */}
           <div className="response-area">
             {/* Show notification if current question already has a response */}
-            {currentQuestion.response && (currentQuestion.response.text || currentQuestion.response.audioUrl || currentQuestion.response.videoUrl) && (
+            {currentQuestion.response?.text && (
               <div className="mb-4 p-3 bg-green-50 border border-green-200 rounded-lg">
                 <div className="flex items-center space-x-2">
                   <CheckCircle className="w-5 h-5 text-green-600" />
@@ -411,157 +300,28 @@ const InterviewSession = () => {
             )}
             <div className="flex items-center justify-between mb-4">
               <h4 className="text-lg font-semibold text-gray-900">Your Response</h4>
-              <div className="flex items-center space-x-4">
-                <div className="flex items-center space-x-2 text-sm text-gray-600">
-                  <Clock className="w-4 h-4" />
-                  <span>{formatTime(timeElapsed)}</span>
-                </div>
-                {isRecording && (
-                  <div className="flex items-center space-x-2 text-red-600">
-                    <div className="w-2 h-2 bg-red-600 rounded-full animate-pulse"></div>
-                    <span className="text-sm font-medium">Recording</span>
-                  </div>
-                )}
-              </div>
-            </div>
-
-            {/* Response Mode Selector */}
-            <div className="flex items-center space-x-4 mb-4">
-              <span className="text-sm font-medium text-gray-700">Response mode:</span>
-              <div className="flex space-x-2">
-                <button
-                  onClick={() => switchResponseMode('text')}
-                  className={`px-3 py-1 rounded-md text-sm transition-colors bg-blue-600 text-white`}
-                >
-                  Text
-                </button>
+              <div className="flex items-center space-x-2 text-sm text-gray-600">
+                <Clock className="w-4 h-4" />
+                <span>{formatTime(timeElapsed)}</span>
               </div>
             </div>
 
             {/* Text Response */}
-            {responseMode === 'text' && (
-              <textarea
-                value={response}
-                onChange={(e) => setResponse(e.target.value)}
-                placeholder="Type your response here... Be specific and provide examples where possible."
-                className="w-full h-32 p-4 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent resize-none"
-                disabled={isSubmitting}
-              />
-            )}
-
-            {/* Audio/Video Response */}
-            {(responseMode === 'audio' || responseMode === 'video') && (
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-                {/* Media Recorder */}
-                <div>
-                  <div className="flex justify-between items-center mb-2">
-                    <h3 className="text-sm font-medium text-gray-700">
-                      {responseMode === 'video' ? 'Video' : 'Audio'} Recording
-                    </h3>
-                    <div className="flex space-x-2">
-                      <button
-                        type="button"
-                        onClick={() => setShowMediaDebugger(true)}
-                        className="text-xs flex items-center text-blue-600 hover:text-blue-800"
-                      >
-                        <Settings className="w-3 h-3 mr-1" />
-                        Troubleshoot Camera/Mic
-                      </button>
-                      
-                      {responseMode === 'video' && (
-                        <button
-                          type="button"
-                          onClick={() => setShowVideoDebugger(true)}
-                          className="text-xs flex items-center text-red-600 hover:text-red-800"
-                        >
-                          <Video className="w-3 h-3 mr-1" />
-                          Debug Video Recording
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                  
-                  <InterviewMediaRecorder
-                    mode={responseMode === 'video' ? 'video' : 'audio'}
-                    onRecordingComplete={handleRecordingComplete}
-                    onAnalysisComplete={handleAnalysisComplete}
-                    maxDuration={300} // 5 minutes
-                    disabled={isSubmitting}
-                    enableRealTimeAnalysis={true}
-                    key={responseMode} // Force re-mount when mode changes
-                  />
-                </div>
-                
-                {/* Real-time Analysis Panel */}
-                <div className="space-y-4">
-                  {/* Body Language Analysis for Video */}
-                  {responseMode === 'video' && (
-                    <BodyLanguageAnalyzer
-                      isRecording={isRecording}
-                      onAnalysisUpdate={handleBodyLanguageUpdate}
-                      enableRealTimeAnalysis={true}
-                      analysisInterval={3000}
-                    />
-                  )}
-                  
-                  {/* Speech Analysis Preview for Audio */}
-                  {responseMode === 'audio' && response.trim() && (
-                    <div className="bg-blue-50 border border-blue-200 rounded-lg p-4">
-                      <div className="flex items-center space-x-2 mb-3">
-                        <Brain className="w-5 h-5 text-blue-600" />
-                        <h4 className="text-sm font-semibold text-blue-900">Speech Preview</h4>
-                      </div>
-                      <div className="text-sm space-y-2">
-                        <div className="flex justify-between">
-                          <span className="text-gray-600">Word Count:</span>
-                          <span className="font-medium">{response.trim().split(/\s+/).length}</span>
-                        </div>
-                        <div className="flex justify-between">
-                          <span className="text-gray-600">Estimated Speaking Time:</span>
-                          <span className="font-medium">{Math.ceil(response.trim().split(/\s+/).length / 2.5)}s</span>
-                        </div>
-                        <div className="text-xs text-blue-700 mt-2">
-                          Full analysis will be available after recording submission.
-                        </div>
-                      </div>
-                    </div>
-                  )}
-                  
-                  {/* Real-time Tips */}
-                  <div className="bg-green-50 border border-green-200 rounded-lg p-4">
-                    <div className="flex items-center space-x-2 mb-2">
-                      <Target className="w-4 h-4 text-green-600" />
-                      <h4 className="text-sm font-semibold text-green-900">Interview Tips</h4>
-                    </div>
-                    <ul className="text-xs text-green-800 space-y-1">
-                      <li className="flex items-start"><span className="text-green-500 mr-1">•</span>Maintain eye contact with the camera</li>
-                      <li className="flex items-start"><span className="text-green-500 mr-1">•</span>Speak clearly and at a moderate pace</li>
-                      <li className="flex items-start"><span className="text-green-500 mr-1">•</span>Use specific examples in your answers</li>
-                      {responseMode === 'video' && (
-                        <li className="flex items-start"><span className="text-green-500 mr-1">•</span>Sit up straight and use natural gestures</li>
-                      )}
-                    </ul>
-                  </div>
-                </div>
-              </div>
-            )}
+            <textarea
+              value={response}
+              onChange={(e) => setResponse(e.target.value)}
+              placeholder="Type your response here... Be specific and provide examples where possible."
+              className="w-full h-32 p-4 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent resize-none"
+              disabled={isSubmitting}
+            />
 
             {/* Action Buttons */}
             <div className="flex items-center justify-between mt-4">
               <div className="text-sm text-gray-600">
-                {recordedMedia && (
-                  <span className="flex items-center space-x-2">
-                    <CheckCircle className="w-4 h-4 text-green-600" />
-                    <span>{recordedMedia.type} ready • {formatTime(recordedMedia.duration)}</span>
-                  </span>
-                )}
-                {!recordedMedia && currentQuestion.response && (
+                {currentQuestion.response?.text && (
                   <span className="flex items-center space-x-2">
                     <CheckCircle className="w-4 h-4 text-green-600" />
                     <span>Question already answered</span>
-                    {currentQuestion.response.audioUrl && <span>• Audio response</span>}
-                    {currentQuestion.response.videoUrl && <span>• Video response</span>}
-                    {currentQuestion.response.text && <span>• Text response</span>}
                   </span>
                 )}
               </div>
@@ -580,17 +340,14 @@ const InterviewSession = () => {
                   onClick={submitResponse}
                   disabled={isSubmitting || (() => {
                     const hasCurrentText = response && response.trim().length > 0;
-                    const hasCurrentMedia = recordedMedia && recordedMedia.blob;
-                    const currentQuestionHasResponse = currentQuestion.response && 
-                      (currentQuestion.response.text || currentQuestion.response.audioUrl || currentQuestion.response.videoUrl);
+                    const currentQuestionHasResponse = Boolean(currentQuestion.response?.text);
                     
                     // If it's the last question and current question already has a response, allow finishing
                     if (currentQuestionIndex === interview.questions.length - 1 && currentQuestionHasResponse) {
                       return false; // Enable the "Finish Interview" button
                     }
                     
-                    // For other cases, check if we have current input
-                    return !hasCurrentText && !hasCurrentMedia;
+                    return !hasCurrentText;
                   })()}
                   className="btn-primary"
                 >
@@ -600,7 +357,7 @@ const InterviewSession = () => {
                     <Send className="w-4 h-4 mr-2" />
                   )}
                   {currentQuestionIndex === interview.questions.length - 1 ? 
-                    (currentQuestion.response && (currentQuestion.response.text || currentQuestion.response.audioUrl || currentQuestion.response.videoUrl) && !response?.trim() && !recordedMedia
+                    (currentQuestion.response?.text && !response?.trim()
                       ? 'Finish Interview' 
                       : 'Submit & Finish')
                     : 'Submit & Continue'}

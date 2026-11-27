@@ -34,8 +34,6 @@ const interviewSchema = new mongoose.Schema({
     expectedAnswer: String, // Add this field
     response: {
       text: String,
-      audioUrl: String,
-      videoUrl: String,
       duration: Number, // in seconds
       submittedAt: Date
     },
@@ -52,39 +50,17 @@ const interviewSchema = new mongoose.Schema({
         fluency: Number, // 0 to 10
         pace: String, // 'slow', 'normal', 'fast'
         fillerWords: Number,
-        wordCount: Number,
-        wordsPerMinute: Number // For audio/video analysis
+        wordCount: Number
       },
       confidence: {
         score: Number, // 0 to 10
         indicators: [String],
         improvements: [String]
       },
-      // Multimedia-specific analysis
-      nonVerbal: {
-        eyeContact: {
-          score: Number, // 0 to 10
-          feedback: String
-        },
-        posture: {
-          score: Number, // 0 to 10
-          feedback: String
-        },
-        overallPresence: Number, // 0 to 10
-        videoQuality: Number // 0 to 10
-      },
-      mediaAnalysis: {
-        type: String, // 'audio' or 'video'
-        duration: Number,
-        fileSize: Number,
-        quality: Number, // 0 to 10
-        communicationScore: Number // 0 to 10
-      },
       overallScore: Number, // 0 to 10 comprehensive score
       keywords: [String],
       suggestedImprovements: [String],
       strengths: [String],
-      // Add the missing answerScore field
       answerScore: {
         score: Number, // 0 to 10
         grade: String, // Letter grade
@@ -104,11 +80,12 @@ const interviewSchema = new mongoose.Schema({
   overallAnalysis: {
     averageConfidence: Number,
     averageClarity: Number,
-    averagePresence: Number, // Non-verbal presence score
+    answerScore: Number,
+    answeredQuestions: Number,
+    totalQuestions: Number,
     communicationScore: Number,
     sentimentScore: Number,
-    multimediaScore: Number, // Score for audio/video quality
-    overallScore: Number, // Comprehensive score including multimedia
+    overallScore: Number,
     strengths: [String],
     improvements: [String],
     grade: {
@@ -117,8 +94,6 @@ const interviewSchema = new mongoose.Schema({
     },
     breakdown: {
       textAnalysis: Number, // 0-10
-      audioQuality: Number, // 0-10 (if audio)
-      videoPresence: Number, // 0-10 (if video)
       overallPerformance: Number // 0-10
     }
   },
@@ -140,14 +115,6 @@ const interviewSchema = new mongoose.Schema({
     }
   },
   settings: {
-    recordAudio: {
-      type: Boolean,
-      default: false
-    },
-    recordVideo: {
-      type: Boolean,
-      default: false
-    },
     enableRealTimeFeedback: {
       type: Boolean,
       default: true
@@ -186,36 +153,13 @@ interviewSchema.pre('save', function(next) {
         ? questionsWithScores.reduce((sum, q) => sum + q.analysis.answerScore.score, 0) / questionsWithScores.length
         : 0;
       
-      // Calculate multimedia-specific scores
-      const questionsWithVideo = completedQuestions.filter(q => q.analysis.nonVerbal);
-      const avgPresence = questionsWithVideo.length > 0 
-        ? questionsWithVideo.reduce((sum, q) => sum + (q.analysis.nonVerbal.overallPresence || 0), 0) / questionsWithVideo.length
-        : 0;
-      
-      const questionsWithMedia = completedQuestions.filter(q => q.analysis.mediaAnalysis);
-      const avgMediaScore = questionsWithMedia.length > 0
-        ? questionsWithMedia.reduce((sum, q) => sum + (q.analysis.mediaAnalysis.communicationScore || 0), 0) / questionsWithMedia.length
-        : 0;
-      
-      // Calculate overall scores
-      const overallScores = completedQuestions.map(q => q.analysis.overallScore || 0);
-      const avgOverallScore = overallScores.reduce((sum, score) => sum + score, 0) / overallScores.length;
-      
       // Normalize sentiment from -1,1 to 0,10
       const sentimentScore = ((avgSentiment + 1) / 2) * 10;
       
       const communicationScore = (avgClarity + (avgConfidence || 0)) / 2;
       
       // Calculate comprehensive score
-      let comprehensiveScore = (avgConfidence + avgClarity + sentimentScore) / 3;
-      
-      // Factor in multimedia scores if available
-      if (avgPresence > 0 || avgMediaScore > 0) {
-        const multimediaWeight = 0.3; // 30% weight for multimedia
-        const textWeight = 0.7; // 70% weight for text analysis
-        const multimediaScore = Math.max(avgPresence, avgMediaScore);
-        comprehensiveScore = (comprehensiveScore * textWeight) + (multimediaScore * multimediaWeight);
-      }
+      const comprehensiveScore = (avgConfidence + avgClarity + sentimentScore) / 3;
       
       // Calculate grade based on comprehensive score
       let grade = 'F';
@@ -241,21 +185,17 @@ interviewSchema.pre('save', function(next) {
       this.overallAnalysis = {
         averageConfidence: parseFloat(avgConfidence.toFixed(1)),
         averageClarity: parseFloat(avgClarity.toFixed(1)),
-        averagePresence: parseFloat(avgPresence.toFixed(1)),
-        answerScore: parseFloat(avgAnswerScore.toFixed(1)), // Add answerScore field
-        answeredQuestions: completedQuestions.length, // Add answeredQuestions field
-        totalQuestions: this.questions.length, // Add totalQuestions field
+        answerScore: parseFloat(avgAnswerScore.toFixed(1)),
+        answeredQuestions: completedQuestions.length,
+        totalQuestions: this.questions.length,
         communicationScore: parseFloat(communicationScore.toFixed(1)),
         sentimentScore: parseFloat(sentimentScore.toFixed(1)),
-        multimediaScore: parseFloat(avgMediaScore.toFixed(1)),
         overallScore: parseFloat(comprehensiveScore.toFixed(1)),
         strengths: uniqueStrengths,
         improvements: uniqueImprovements,
         grade: grade,
         breakdown: {
-          textAnalysis: parseFloat(((avgConfidence + avgClarity + sentimentScore) / 3).toFixed(1)),
-          audioQuality: parseFloat((avgMediaScore || 0).toFixed(1)),
-          videoPresence: parseFloat((avgPresence || 0).toFixed(1)),
+          textAnalysis: parseFloat(comprehensiveScore.toFixed(1)),
           overallPerformance: parseFloat(comprehensiveScore.toFixed(1))
         }
       };

@@ -26,8 +26,7 @@ InsightIQ is an AI-powered interview practice platform that provides:
 - **Database**: MongoDB with Mongoose
 - **Authentication**: JWT tokens
 - **Security**: Helmet, CORS, Rate Limiting
-- **AI/ML**: Sentiment analysis with custom algorithms
-- **File Upload**: Multer (for future audio/video)
+- **AI/ML**: Sentiment analysis and TF-IDF answer scoring with custom algorithms
 
 ## 🚀 Getting Started
 
@@ -173,9 +172,8 @@ insightIQ/
 8. **Question Bank** - Pre-populated interview questions
 
 ### 🚧 In Progress
-1. **Interview Session** - Real-time interview practice interface
-2. **Audio/Video Recording** - Media capture for comprehensive analysis
-3. **Advanced Analytics** - Chart.js integration for performance tracking
+1. **Interview Session** - Real-time text-based interview practice interface
+2. **Advanced Analytics** - Chart.js integration for performance tracking
 
 ### 📋 Upcoming Features
 1. **Dashboard Analytics** - Performance charts and insights
@@ -197,7 +195,7 @@ insightIQ/
 1. **Registration/Login** - Users create accounts or sign in
 2. **Dashboard** - View performance overview and quick actions
 3. **Start Interview** - Choose type (technical, behavioral, HR, situational)
-4. **Practice Session** - Answer questions with text/voice/video
+4. **Practice Session** - Answer questions with text responses
 5. **Real-time Analysis** - AI analyzes sentiment, confidence, clarity
 6. **Feedback** - Receive detailed feedback and improvement suggestions
 7. **Progress Tracking** - View analytics and track improvement over time
@@ -205,9 +203,6 @@ insightIQ/
 
 ## 🔮 Future Enhancements
 
-- **Speech-to-Text** integration for voice analysis
-- **Video analysis** for body language assessment
-- **HuggingFace integration** for advanced NLP
 - **Multi-language support**
 - **Team/enterprise features**
 - **Interview scheduling** with calendar integration
